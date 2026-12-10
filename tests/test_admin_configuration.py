@@ -153,11 +153,11 @@ async def test_both_superadmins_have_panel_and_admin_management_access(
         assert await is_admin(session, actor, settings.superadmin_ids)
         assert await session.scalar(select(Admin.id).where(Admin.telegram_user_id == actor)) is None
     msg = message(actor)
-    await admin.admin_command(msg, session_factory, settings)
+    state = state_for(actor)
+    await admin.admin_command(msg, state, session_factory, settings)
     keyboard = msg.answer.call_args.kwargs["reply_markup"]
     assert any(button.text == "Администраторы" for row in keyboard.keyboard for button in row)
     await admin.admin_management(msg, session_factory, settings)
-    state = state_for(actor)
     cb = SimpleNamespace(
         from_user=msg.from_user,
         data="admins:add",
@@ -180,12 +180,12 @@ async def test_regular_admin_does_not_have_superadmin_access(session_factory, se
     async with session_factory() as session, session.begin():
         session.add(Admin(telegram_user_id=3, added_by=1))
     msg = message(3)
-    await admin.admin_command(msg, session_factory, settings)
+    state = state_for(3)
+    await admin.admin_command(msg, state, session_factory, settings)
     keyboard = msg.answer.call_args.kwargs["reply_markup"]
     assert all(button.text != "Администраторы" for row in keyboard.keyboard for button in row)
     await admin.admin_management(msg, session_factory, settings)
     assert "только суперадминистратор" in msg.answer.call_args.args[0]
-    state = state_for(3)
     cb = SimpleNamespace(
         from_user=msg.from_user, data="admins:add", answer=AsyncMock(), message=msg
     )

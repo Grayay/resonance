@@ -49,6 +49,7 @@ from resonance_bot.states import FeedbackComment, ReceiptSelection
 from resonance_bot.utils.dates import human_datetime
 from resonance_bot.utils.formatting import event_card, fits_photo_caption, registration_success
 
+navigation_router = Router(name="user_navigation")
 router = Router(name="user")
 PAGE_SIZE = 6
 
@@ -132,13 +133,15 @@ async def send_event_card(
         await message.answer(text, reply_markup=keyboard)
 
 
-@router.message(CommandStart())
+@navigation_router.message(CommandStart())
 async def start(
     message: Message,
     command: CommandObject,
+    state: FSMContext,
     session_factory: async_sessionmaker[AsyncSession],
     settings: Settings,
 ) -> None:
+    await state.clear()
     await message.answer(
         "Привет! Здесь можно записаться на события сообщества «Резонанс».",
         reply_markup=user_menu(settings),
@@ -152,8 +155,9 @@ async def start(
         await send_event_card(message, event_id, message.from_user.id, session_factory, settings)
 
 
-@router.message(F.text == "Меню участника")
-async def participant_menu(message: Message, settings: Settings) -> None:
+@navigation_router.message(F.text == "Меню участника")
+async def participant_menu(message: Message, state: FSMContext, settings: Settings) -> None:
+    await state.clear()
     await message.answer("Меню участника", reply_markup=user_menu(settings))
 
 

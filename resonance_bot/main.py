@@ -12,7 +12,7 @@ from aiogram.types import BotCommand, ErrorEvent
 
 from resonance_bot.config import get_settings
 from resonance_bot.db import build_engine, build_session_factory
-from resonance_bot.handlers import admin_router, user_router
+from resonance_bot.handlers import admin_router, navigation_router, user_router
 from resonance_bot.middleware import UserSyncMiddleware
 from resonance_bot.scheduler import PersistentScheduler
 from resonance_bot.services.notifications import NotificationService
@@ -53,8 +53,8 @@ async def run() -> None:
     middleware = UserSyncMiddleware(session_factory)
     dispatcher.message.outer_middleware(middleware)
     dispatcher.callback_query.outer_middleware(middleware)
-    dispatcher.include_router(admin_router)
-    dispatcher.include_router(user_router)
+    # Match explicit navigation before admin wizard handlers accept free-form text.
+    dispatcher.include_routers(navigation_router, admin_router, user_router)
 
     @dispatcher.error()
     async def handle_error(event: ErrorEvent) -> bool:

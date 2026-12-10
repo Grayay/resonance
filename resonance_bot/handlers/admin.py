@@ -99,11 +99,13 @@ async def _guard_callback(
 @router.message(Command("admin"))
 async def admin_command(
     message: Message,
+    state: FSMContext,
     session_factory: async_sessionmaker[AsyncSession],
     settings: Settings,
 ) -> None:
     if not await _guard_message(message, session_factory, settings):
         return
+    await state.clear()
     await message.answer(
         "<b>Панель администратора</b>",
         reply_markup=admin_menu(superadmin=message.from_user.id in settings.superadmin_ids),
