@@ -47,6 +47,7 @@ from resonance_bot.services.payments import (
 from resonance_bot.services.registration import as_utc
 from resonance_bot.services.users import is_admin
 from resonance_bot.states import AdminManagement, Broadcast, EventCreation, EventEdit
+from resonance_bot.utils.callbacks import answer_callback
 from resonance_bot.utils.dates import combine_local, human_datetime, parse_date, parse_time
 from resonance_bot.utils.formatting import (
     CHANNEL_LABELS,
@@ -92,7 +93,7 @@ async def _guard_callback(
 ) -> bool:
     allowed = await _authorized(callback.from_user.id, session_factory, settings)
     if not allowed:
-        await callback.answer("Недостаточно прав", show_alert=True)
+        await answer_callback(callback, "Недостаточно прав", show_alert=True)
     return allowed
 
 
@@ -150,10 +151,10 @@ async def create_channel(callback: CallbackQuery, state: FSMContext, settings: S
     try:
         settings.channel_id_for(target)
     except ValueError as exc:
-        await callback.answer(str(exc), show_alert=True)
+        await answer_callback(callback, str(exc), show_alert=True)
         return
     await state.update_data(publication_target=target)
-    await callback.answer()
+    await answer_callback(callback)
     await callback.message.edit_reply_markup(reply_markup=None)
     await _after_value(
         callback.message,
@@ -228,10 +229,10 @@ def _event_type_keyboard() -> InlineKeyboardMarkup:
 async def create_type(callback: CallbackQuery, state: FSMContext, settings: Settings) -> None:
     value = callback.data.rsplit(":", 1)[1]
     if value not in {"free", "paid"}:
-        await callback.answer("Выберите тип кнопкой")
+        await answer_callback(callback, "Выберите тип кнопкой")
         return
     await state.update_data(is_paid=value == "paid", price=None, payment_details=None)
-    await callback.answer()
+    await answer_callback(callback)
     await callback.message.edit_reply_markup(reply_markup=None)
     if value == "paid":
         await state.set_state(EventCreation.price)
@@ -493,7 +494,7 @@ async def creation_edit(callback: CallbackQuery, state: FSMContext) -> None:
             continue
         builder.button(text=label, callback_data=f"create:field:{field}")
     builder.adjust(2)
-    await callback.answer()
+    await answer_callback(callback)
     await callback.message.answer("Что изменить?", reply_markup=builder.as_markup())
 
 
@@ -502,18 +503,18 @@ async def creation_edit_field(callback: CallbackQuery, state: FSMContext) -> Non
     field = callback.data.rsplit(":", 1)[1]
     definition = CREATE_FIELDS.get(field)
     if not definition:
-        await callback.answer("Неизвестное поле")
+        await answer_callback(callback, "Неизвестное поле")
         return
     if field == "price" and not (await state.get_data()).get("is_paid"):
-        await callback.answer("У бесплатного мероприятия нет цены", show_alert=True)
+        await answer_callback(callback, "У бесплатного мероприятия нет цены", show_alert=True)
         return
     if field == "payment_details" and not (await state.get_data()).get("is_paid"):
-        await callback.answer("У бесплатного мероприятия нет реквизитов", show_alert=True)
+        await answer_callback(callback, "У бесплатного мероприятия нет реквизитов", show_alert=True)
         return
     label, target_state = definition
     await state.update_data(editing_preview=True)
     await state.set_state(target_state)
-    await callback.answer()
+    await answer_callback(callback)
     await callback.message.answer(
         f"Введи новое значение поля «{label}»:",
         reply_markup=(
@@ -529,7 +530,7 @@ async def creation_edit_field(callback: CallbackQuery, state: FSMContext) -> Non
 @router.callback_query(EventCreation.preview, F.data == "create:cancel")
 async def creation_cancel(callback: CallbackQuery, state: FSMContext) -> None:
     await state.clear()
-    await callback.answer()
+    await answer_callback(callback)
     await callback.message.answer("Создание мероприятия отменено.")
 
 
@@ -546,18 +547,18 @@ async def _save_created_event(
         return
     data = await state.get_data()
     if data.get("publication_target") not in CHANNEL_LABELS:
-        await callback.answer("Сначала выберите канал публикации", show_alert=True)
+        await answer_callback(callback, "Сначала выберите канал публикации", show_alert=True)
         return
     if data["is_paid"] and not data.get("payment_details"):
         await state.update_data(editing_preview=True)
         await state.set_state(EventCreation.payment_details)
-        await callback.answer()
+        await answer_callback(callback)
         await callback.message.answer(PAYMENT_DETAILS_PROMPT)
         return
     day = datetime.fromisoformat(data["event_date"]).date()
     starts_at = combine_local(day, parse_time(data["start_time"]), settings.tz)
     if starts_at <= datetime.now(UTC):
-        await callback.answer("Дата и время уже прошли", show_alert=True)
+        await answer_callback(callback, "Дата и время уже прошли", show_alert=True)
         return
     feedback_at = (
         starts_at + timedelta(hours=data["feedback_delay_hours"])
@@ -587,7 +588,7 @@ async def _save_created_event(
         await session.flush()
         event_id = event.id
     await state.clear()
-    await callback.answer()
+    await answer_callback(callback)
     if publish:
         try:
             await notifications.publish_event(event_id)
@@ -650,7 +651,7 @@ async def admin_events_page(
     if not await _guard_callback(callback, session_factory, settings):
         return
     _, _, view, page = callback.data.split(":")
-    await callback.answer()
+    await answer_callback(callback)
     await _send_admin_events(callback.message, session_factory, past=view == "past", page=int(page))
 
 
@@ -715,7 +716,7 @@ async def admin_view_event(
         paid, pending = (
             await payment_counts(session, event_id) if event and event.is_paid else (0, 0)
         )
-    await callback.answer()
+    await answer_callback(callback)
     if not event:
         await callback.message.answer("Мероприятие не найдено.")
         return
@@ -768,7 +769,7 @@ async def admin_participants(
                 )
             ).all()
         )
-    await callback.answer()
+    await answer_callback(callback)
     if not event:
         await callback.message.answer("Мероприятие не найдено.")
         return
@@ -820,7 +821,7 @@ async def admin_payments(
     async with session_factory() as session:
         event = await session.get(Event, event_id)
         if event is None or not event.is_paid:
-            await callback.answer("Платное мероприятие не найдено", show_alert=True)
+            await answer_callback(callback, "Платное мероприятие не найдено", show_alert=True)
             return
         if view == "receipts":
             rows = await event_receipts(session, event_id, page)
@@ -829,7 +830,7 @@ async def admin_payments(
             rows = await payment_participants(
                 session, event_id, payment_filter.get(view), page=page
             )
-    await callback.answer()
+    await answer_callback(callback)
     if not rows:
         await callback.message.answer(
             "Чеков пока нет." if view == "receipts" else "В этом списке пока нет участников."
@@ -893,7 +894,7 @@ async def admin_stats(
     async with session_factory() as session:
         event = await session.get(Event, event_id)
         stats = await event_stats(session, event) if event else None
-    await callback.answer()
+    await answer_callback(callback)
     if not event or not stats:
         await callback.message.answer("Мероприятие не найдено.")
         return
@@ -922,7 +923,7 @@ async def admin_export(
     event_id = int(callback.data.split(":")[2])
     async with session_factory() as session:
         data = await event_csv(session, event_id)
-    await callback.answer()
+    await answer_callback(callback)
     await callback.message.answer_document(
         BufferedInputFile(data, filename=f"event-{event_id}-registrations.csv"),
         caption="Экспорт регистраций в CSV (UTF-8).",
@@ -941,15 +942,15 @@ async def admin_manual_publication(
     async with session_factory() as session, session.begin():
         event = await session.get(Event, event_id, with_for_update=True)
         if event and event.status == EventStatus.CANCELLED:
-            await callback.answer("Отменённое мероприятие недоступно", show_alert=True)
+            await answer_callback(callback, "Отменённое мероприятие недоступно", show_alert=True)
             return
         if event and event.starts_at <= datetime.now(UTC):
-            await callback.answer("Прошедшее мероприятие недоступно", show_alert=True)
+            await answer_callback(callback, "Прошедшее мероприятие недоступно", show_alert=True)
             return
         if event and event.published_at is None:
             event.status = EventStatus.REGISTRATION_OPEN
             event.published_at = datetime.now(UTC)
-    await callback.answer()
+    await answer_callback(callback)
     if not event:
         await callback.message.answer("Мероприятие не найдено.")
         return
@@ -986,7 +987,7 @@ async def admin_publish(
     if not await _guard_callback(callback, session_factory, settings):
         return
     event_id = int(callback.data.split(":")[2])
-    await callback.answer()
+    await answer_callback(callback)
     try:
         await notifications.publish_event(event_id)
     except Exception:
@@ -1022,7 +1023,7 @@ async def admin_close_registration(
                 .values(status=WaitlistStatus.CANCELLED)
             )
     await notifications.disable_channel_registration(event_id)
-    await callback.answer()
+    await answer_callback(callback)
     await callback.message.answer("Регистрация закрыта.")
 
 
@@ -1034,8 +1035,8 @@ async def admin_ask_cancel_event(
 ) -> None:
     if not await _guard_callback(callback, session_factory, settings):
         return
+    await answer_callback(callback)
     event_id = int(callback.data.split(":")[2])
-    await callback.answer()
     await callback.message.answer(
         "Точно отменить мероприятие? Все записанные участники получат уведомление.",
         reply_markup=InlineKeyboardMarkup(
@@ -1053,7 +1054,7 @@ async def admin_ask_cancel_event(
 
 @router.callback_query(F.data == "admin:cancelabort")
 async def admin_abort_cancel_event(callback: CallbackQuery) -> None:
-    await callback.answer("Отмена не выполнена")
+    await answer_callback(callback, "Отмена не выполнена")
     await callback.message.edit_reply_markup(reply_markup=None)
 
 
@@ -1066,11 +1067,12 @@ async def admin_cancel_event(
 ) -> None:
     if not await _guard_callback(callback, session_factory, settings):
         return
+    await answer_callback(callback)
     event_id = int(callback.data.rsplit(":", 1)[1])
     async with session_factory() as session, session.begin():
         event = await session.get(Event, event_id, with_for_update=True)
         if not event:
-            await callback.answer("Мероприятие не найдено", show_alert=True)
+            await callback.message.answer("Мероприятие не найдено.")
             return
         event.status = EventStatus.CANCELLED
         await session.execute(
@@ -1101,7 +1103,6 @@ async def admin_cancel_event(
         event_id=event_id,
     )
     await notifications.disable_channel_registration(event_id)
-    await callback.answer()
     await callback.message.edit_reply_markup(reply_markup=None)
     await callback.message.answer("Мероприятие отменено, участники уведомлены.")
 
@@ -1137,7 +1138,7 @@ async def admin_edit_event(
     async with session_factory() as session:
         event = await session.get(Event, event_id)
     if not event:
-        await callback.answer("Мероприятие не найдено", show_alert=True)
+        await answer_callback(callback, "Мероприятие не найдено", show_alert=True)
         return
     builder = InlineKeyboardBuilder()
     for field, label in EDIT_FIELDS.items():
@@ -1146,7 +1147,7 @@ async def admin_edit_event(
         builder.button(text=label, callback_data=f"admin:editfield:{event_id}:{field}")
     builder.adjust(2)
     await state.set_state(EventEdit.choosing)
-    await callback.answer()
+    await answer_callback(callback)
     await callback.message.answer(
         "Что изменить? Тип сохранённого мероприятия (платное/бесплатное) изменить нельзя. "
         "Для другого типа создайте новое мероприятие.",
@@ -1168,14 +1169,14 @@ async def admin_choose_edit_field(
     async with session_factory() as session:
         event = await session.get(Event, event_id)
     if not event:
-        await callback.answer("Мероприятие не найдено", show_alert=True)
+        await answer_callback(callback, "Мероприятие не найдено", show_alert=True)
         return
     if field not in EDIT_FIELDS or (field in {"price", "payment_details"} and not event.is_paid):
-        await callback.answer("Это поле недоступно для мероприятия", show_alert=True)
+        await answer_callback(callback, "Это поле недоступно для мероприятия", show_alert=True)
         return
     if field == "capacity" and event.published_at is not None:
-        await callback.answer(
-            "В MVP количество мест после публикации не меняется", show_alert=True
+        await answer_callback(
+            callback, "В MVP количество мест после публикации не меняется", show_alert=True
         )
         return
     prompts = {
@@ -1195,7 +1196,7 @@ async def admin_choose_edit_field(
     }
     await state.set_state(EventEdit.value)
     await state.update_data(event_id=event_id, field=field)
-    await callback.answer()
+    await answer_callback(callback)
     await callback.message.answer(prompts[field])
 
 
@@ -1331,7 +1332,7 @@ async def admin_save_edit(
 
 @router.callback_query(F.data == "admin:notifychange:no")
 async def admin_skip_change_notification(callback: CallbackQuery) -> None:
-    await callback.answer()
+    await answer_callback(callback)
     await callback.message.edit_reply_markup(reply_markup=None)
     await callback.message.answer("Участники не уведомлены.")
 
@@ -1349,7 +1350,7 @@ async def admin_notify_change(
     async with session_factory() as session:
         event = await session.get(Event, event_id)
     if not event:
-        await callback.answer("Мероприятие не найдено", show_alert=True)
+        await answer_callback(callback, "Мероприятие не найдено", show_alert=True)
         return
     ids = await notifications.event_participant_ids(event_id)
     summary = await notifications.broadcast(
@@ -1360,7 +1361,7 @@ async def admin_notify_change(
         created_by=callback.from_user.id,
         event_id=event_id,
     )
-    await callback.answer()
+    await answer_callback(callback)
     await callback.message.edit_reply_markup(reply_markup=None)
     await callback.message.answer(
         f"Уведомление доставлено: {summary.delivered}. Ошибок: {summary.failed}."
@@ -1393,7 +1394,7 @@ async def event_broadcast_start(
     event_id = int(callback.data.split(":")[2])
     await state.set_state(Broadcast.text)
     await state.update_data(event_id=event_id)
-    await callback.answer()
+    await answer_callback(callback)
     await callback.message.answer("Введи текст для активных участников мероприятия:")
 
 
@@ -1419,7 +1420,7 @@ async def broadcast_preview(message: Message, state: FSMContext) -> None:
 @router.callback_query(Broadcast.preview, F.data == "broadcast:cancel")
 async def broadcast_cancel(callback: CallbackQuery, state: FSMContext) -> None:
     await state.clear()
-    await callback.answer()
+    await answer_callback(callback)
     await callback.message.answer("Рассылка отменена.")
 
 
@@ -1435,7 +1436,7 @@ async def broadcast_confirm(
         return
     data = await state.get_data()
     await state.clear()
-    await callback.answer()
+    await answer_callback(callback)
     await callback.message.answer("Рассылка началась.")
     event_id = data.get("event_id")
     ids = (
@@ -1494,11 +1495,11 @@ async def admin_management_choice(
     settings: Settings,
 ) -> None:
     if callback.from_user.id not in settings.superadmin_ids:
-        await callback.answer("Недостаточно прав", show_alert=True)
+        await answer_callback(callback, "Недостаточно прав", show_alert=True)
         return
     adding = callback.data == "admins:add"
     await state.set_state(AdminManagement.add if adding else AdminManagement.remove)
-    await callback.answer()
+    await answer_callback(callback)
     await callback.message.answer(
         "Введи Telegram ID пользователя. Пользователь должен хотя бы раз открыть бота:"
     )

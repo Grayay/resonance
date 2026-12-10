@@ -46,6 +46,7 @@ from resonance_bot.services.registration import (
     as_utc,
 )
 from resonance_bot.states import FeedbackComment, ReceiptSelection
+from resonance_bot.utils.callbacks import answer_callback
 from resonance_bot.utils.dates import human_datetime
 from resonance_bot.utils.formatting import event_card, fits_photo_caption, registration_success
 
@@ -261,7 +262,7 @@ async def upcoming_page(
     session_factory: async_sessionmaker[AsyncSession],
     settings: Settings,
 ) -> None:
-    await callback.answer()
+    await answer_callback(callback)
     page = max(int(callback.data.rsplit(":", 1)[1]), 0)
     await _send_upcoming(callback.message, session_factory, settings, page=page)
 
@@ -272,7 +273,7 @@ async def view_event(
     session_factory: async_sessionmaker[AsyncSession],
     settings: Settings,
 ) -> None:
-    await callback.answer()
+    await answer_callback(callback)
     event_id = int(callback.data.rsplit(":", 1)[1])
     await send_event_card(
         callback.message, event_id, callback.from_user.id, session_factory, settings
@@ -316,7 +317,7 @@ async def register(
 ) -> None:
     event_id = int(callback.data.rsplit(":", 1)[1])
     outcome = await registration_service.register(event_id, callback.from_user.id)
-    await callback.answer()
+    await answer_callback(callback)
     if outcome.result in (RegistrationResult.REGISTERED, RegistrationResult.ALREADY_REGISTERED):
         await _send_registration_success(
             callback.message,
@@ -356,7 +357,7 @@ async def join_waitlist(
 ) -> None:
     event_id = int(callback.data.rsplit(":", 1)[1])
     outcome = await registration_service.join_waitlist(event_id, callback.from_user.id)
-    await callback.answer()
+    await answer_callback(callback)
     if outcome.result in (WaitlistResult.JOINED, WaitlistResult.ALREADY_WAITING):
         await callback.message.answer(
             f"Ты в листе ожидания. Текущая позиция: <b>{outcome.position}</b>.\n"
@@ -385,7 +386,7 @@ async def join_waitlist(
 @router.callback_query(F.data.startswith("cancel:ask:"))
 async def ask_cancel(callback: CallbackQuery) -> None:
     event_id = int(callback.data.rsplit(":", 1)[1])
-    await callback.answer()
+    await answer_callback(callback)
     await callback.message.answer(
         "Точно отменить запись?",
         reply_markup=cancel_confirm_keyboard(event_id),
@@ -394,7 +395,7 @@ async def ask_cancel(callback: CallbackQuery) -> None:
 
 @router.callback_query(F.data.startswith("cancel:no:"))
 async def keep_registration(callback: CallbackQuery) -> None:
-    await callback.answer("Запись сохранена")
+    await answer_callback(callback, "Запись сохранена")
     await callback.message.edit_reply_markup(reply_markup=None)
 
 
@@ -406,7 +407,7 @@ async def cancel_registration(
 ) -> None:
     event_id = int(callback.data.rsplit(":", 1)[1])
     outcome = await registration_service.cancel(event_id, callback.from_user.id)
-    await callback.answer()
+    await answer_callback(callback)
     await callback.message.edit_reply_markup(reply_markup=None)
     if outcome.cancelled:
         await callback.message.answer(
@@ -430,7 +431,7 @@ async def accept_offer(
 ) -> None:
     entry_id = int(callback.data.rsplit(":", 1)[1])
     outcome = await registration_service.accept_offer(entry_id, callback.from_user.id)
-    await callback.answer()
+    await answer_callback(callback)
     await callback.message.edit_reply_markup(reply_markup=None)
     if outcome.result in (OfferResult.ACCEPTED, OfferResult.ALREADY_REGISTERED):
         await _send_registration_success(
@@ -455,7 +456,7 @@ async def decline_offer(
 ) -> None:
     entry_id = int(callback.data.rsplit(":", 1)[1])
     outcome = await registration_service.decline_offer(entry_id, callback.from_user.id)
-    await callback.answer()
+    await answer_callback(callback)
     await callback.message.edit_reply_markup(reply_markup=None)
     await callback.message.answer("Хорошо, предложим место следующему участнику.")
     if outcome.promotion:
@@ -513,7 +514,7 @@ async def confirm_reminder(
         )
         if registration:
             registration.reminder_confirmed_at = datetime.now(UTC)
-    await callback.answer("Отлично, ждём тебя!")
+    await answer_callback(callback, "Отлично, ждём тебя!")
 
 
 @router.callback_query(F.data.startswith("feedback:absent:"))
@@ -525,7 +526,7 @@ async def feedback_absent(
     async with session_factory() as session, session.begin():
         registration = await session.get(Registration, registration_id)
         if registration is None or registration.user_id != callback.from_user.id:
-            await callback.answer("Ответ не найден", show_alert=True)
+            await answer_callback(callback, "Ответ не найден", show_alert=True)
             return
         feedback = await session.scalar(
             select(Feedback).where(Feedback.registration_id == registration_id)
@@ -535,7 +536,7 @@ async def feedback_absent(
         else:
             feedback.did_not_attend = True
             feedback.rating = None
-    await callback.answer()
+    await answer_callback(callback)
     await callback.message.edit_reply_markup(reply_markup=None)
     await callback.message.answer("Спасибо за ответ!")
 
@@ -551,7 +552,7 @@ async def feedback_rate(
     async with session_factory() as session, session.begin():
         registration = await session.get(Registration, registration_id)
         if registration is None or registration.user_id != callback.from_user.id:
-            await callback.answer("Ответ не найден", show_alert=True)
+            await answer_callback(callback, "Ответ не найден", show_alert=True)
             return
         feedback = await session.scalar(
             select(Feedback).where(Feedback.registration_id == registration_id)
@@ -563,7 +564,7 @@ async def feedback_rate(
             feedback.did_not_attend = False
     await state.set_state(FeedbackComment.text)
     await state.update_data(registration_id=registration_id)
-    await callback.answer()
+    await answer_callback(callback)
     await callback.message.edit_reply_markup(reply_markup=None)
     await callback.message.answer(
         "Можешь по желанию оставить комментарий: что понравилось, а что можно улучшить.",
@@ -578,7 +579,7 @@ async def feedback_rate(
 @router.callback_query(FeedbackComment.text, F.data == "feedback:skip")
 async def feedback_skip(callback: CallbackQuery, state: FSMContext) -> None:
     await state.clear()
-    await callback.answer()
+    await answer_callback(callback)
     await callback.message.edit_reply_markup(reply_markup=None)
     await callback.message.answer("Спасибо за отзыв!")
 
@@ -665,7 +666,9 @@ async def receipt_selection(
         or data.get("receipt_message_id") != int(message_id)
         or registration_id not in data.get("receipt_cycles", {})
     ):
-        await callback.answer("Этот выбор уже недоступен. Отправьте чек заново.", show_alert=True)
+        await answer_callback(
+            callback, "Этот выбор уже недоступен. Отправьте чек заново.", show_alert=True
+        )
         return
     saved = await attach_receipt(
         session_factory,
@@ -676,7 +679,7 @@ async def receipt_selection(
         expected_cycle=data["receipt_cycles"][registration_id],
     )
     await _restore_receipt_state(state, data)
-    await callback.answer()
+    await answer_callback(callback)
     await callback.message.edit_reply_markup(reply_markup=None)
     await callback.message.answer(
         RECEIPT_CONFIRMATION

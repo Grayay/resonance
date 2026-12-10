@@ -17,6 +17,7 @@ from resonance_bot.middleware import UserSyncMiddleware
 from resonance_bot.scheduler import PersistentScheduler
 from resonance_bot.services.notifications import NotificationService
 from resonance_bot.services.registration import RegistrationService
+from resonance_bot.utils.callbacks import answer_callback, is_stale_callback_error
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +28,22 @@ def configure_logging(level: str) -> None:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         stream=sys.stdout,
     )
+
+
+async def handle_error(event: ErrorEvent) -> bool:
+    update = event.update
+    if update.callback_query and is_stale_callback_error(event.exception):
+        logger.info("Skipped error reply for an expired or invalid callback")
+        return True
+    logger.exception("Unhandled update error", exc_info=event.exception)
+    try:
+        if update.message:
+            await update.message.answer("Что-то пошло не так. Попробуй ещё раз чуть позже.")
+        elif update.callback_query:
+            await answer_callback(update.callback_query, "Произошла ошибка", show_alert=True)
+    except Exception:
+        logger.exception("Could not report error to user")
+    return True
 
 
 async def run() -> None:
@@ -55,19 +72,7 @@ async def run() -> None:
     dispatcher.callback_query.outer_middleware(middleware)
     # Match explicit navigation before admin wizard handlers accept free-form text.
     dispatcher.include_routers(navigation_router, admin_router, user_router)
-
-    @dispatcher.error()
-    async def handle_error(event: ErrorEvent) -> bool:
-        logger.exception("Unhandled update error", exc_info=event.exception)
-        update = event.update
-        try:
-            if update.message:
-                await update.message.answer("Что-то пошло не так. Попробуй ещё раз чуть позже.")
-            elif update.callback_query:
-                await update.callback_query.answer("Произошла ошибка", show_alert=True)
-        except Exception:
-            logger.exception("Could not report error to user")
-        return True
+    dispatcher.error.register(handle_error)
 
     await bot.set_my_commands(
         [
