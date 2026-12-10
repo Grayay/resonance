@@ -36,23 +36,26 @@ def event_deep_link(event_id: int, settings: Settings) -> str:
     return f"{settings.deep_link_base}?start=event_{event_id}"
 
 
-def event_schedule_cta(event: Event, settings: Settings) -> str:
+def event_schedule_cta(event: Event, settings: Settings, *, link_address: bool = False) -> str:
+    address = escape(event.address)
+    if link_address and event.map_url:
+        address = f'<a href="{escape(event.map_url, quote=True)}">{address}</a>'
     return (
         (f"🎟 билет = {event.price} ₽\n\n" if event.is_paid else "") + "<blockquote>"
         f"<b>{human_date(event.starts_at, settings.tz)}</b>\n"
         f"сбор в <b>{human_time(event.starts_at, settings.tz)}</b>\n"
         f"{escape(event.venue_name)}\n"
-        f"{escape(event.address)}"
+        f"{address}"
         "</blockquote>\n\n"
         "<b>запись через кнопку ниже ↓</b>"
     )
 
 
-def event_announcement(event: Event, settings: Settings) -> str:
+def event_announcement(event: Event, settings: Settings, *, link_address: bool = False) -> str:
     return (
         f"<b>{escape(event.title)}</b>\n\n"
         f"{escape(event.description.strip())}\n\n"
-        f"{event_schedule_cta(event, settings)}"
+        f"{event_schedule_cta(event, settings, link_address=link_address)}"
     )
 
 

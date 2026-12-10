@@ -69,7 +69,7 @@ class NotificationService:
             if event.published_at is not None:
                 raise ValueError("Мероприятие уже было опубликовано")
             channel_id = self.settings.channel_id_for(event.publication_target)
-            text = event_announcement(event, self.settings)
+            text = event_announcement(event, self.settings, link_address=True)
             keyboard = InlineKeyboardMarkup(
                 inline_keyboard=[
                     [
@@ -90,12 +90,11 @@ class NotificationService:
                     reply_markup=keyboard,
                 )
                 photo_message_id = sent.message_id
-            elif len(text) <= 4000 and event.cover_file_id:
-                photo = await self.bot.send_photo(channel_id, event.cover_file_id)
-                message = await self.bot.send_message(channel_id, text, reply_markup=keyboard)
-                photo_message_id = photo.message_id
-                text_message_id = message.message_id
-            elif len(text) <= 4000:
+            elif len(event_announcement(event, self.settings)) <= 4000:
+                # Measure the plain-address announcement to preserve the split threshold.
+                if event.cover_file_id:
+                    photo = await self.bot.send_photo(channel_id, event.cover_file_id)
+                    photo_message_id = photo.message_id
                 message = await self.bot.send_message(channel_id, text, reply_markup=keyboard)
                 text_message_id = message.message_id
             else:
@@ -108,7 +107,7 @@ class NotificationService:
                 )
                 message = await self.bot.send_message(
                     channel_id,
-                    event_schedule_cta(event, self.settings),
+                    event_schedule_cta(event, self.settings, link_address=True),
                     reply_markup=keyboard,
                 )
                 text_message_id = message.message_id

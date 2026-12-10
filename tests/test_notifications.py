@@ -84,7 +84,7 @@ async def test_publication_caption_boundary(
         base_text = event_announcement(event, publication_settings)
         base_length = len(unescape(re.sub(r"<[^>]+>", "", base_text)))
         event.description = (sample * length)[: length - base_length - 1] + "!"
-        announcement = event_announcement(event, publication_settings)
+        announcement = event_announcement(event, publication_settings, link_address=True)
         assert len(announcement) > 1024
     bot = AsyncMock()
     bot.send_photo.return_value = SimpleNamespace(message_id=1)
@@ -102,6 +102,49 @@ async def test_publication_caption_boundary(
         assert "caption" not in bot.send_photo.call_args.kwargs
         assert bot.send_message.call_args.args[1] == announcement
         assert publication.text_message_id == 2
+
+
+@pytest.mark.parametrize(
+    ("cover", "description_length", "address_padding", "message_count"),
+    [
+        pytest.param(None, 100, 0, 1, id="text"),
+        pytest.param("cover", 100, 0, 0, id="caption"),
+        pytest.param("cover", 3500, 0, 1, id="photo-and-text"),
+        pytest.param("cover", 3500, 450, 2, id="split-announcement"),
+    ],
+)
+async def test_publication_links_the_address_in_each_layout(
+    cover,
+    description_length,
+    address_padding,
+    message_count,
+    event_id,
+    session_factory,
+    publication_settings,
+):
+    url_suffix = "x" * 850
+    async with session_factory() as session, session.begin():
+        event = await session.get(Event, event_id)
+        event.cover_file_id = cover
+        event.description = "x" * description_length
+        event.venue_name = "Площадка & зал"
+        event.address = "ул. <Дом> & \"2\" 'А'" + "x" * address_padding
+        event.map_url = f'https://yandex.ru/maps/?text="Дом"&ll=37.6,55.7&extra={url_suffix}'
+    bot = AsyncMock()
+    bot.send_photo.return_value = SimpleNamespace(message_id=1)
+    bot.send_message.return_value = SimpleNamespace(message_id=2)
+
+    await NotificationService(bot, session_factory, publication_settings).publish_event(event_id)
+
+    assert bot.send_message.await_count == message_count
+    assert bot.send_photo.await_count == int(cover is not None)
+    if message_count:
+        text = bot.send_message.call_args.args[1]
+    else:
+        text = bot.send_photo.call_args.kwargs["caption"]
+    url = f"https://yandex.ru/maps/?text=&quot;Дом&quot;&amp;ll=37.6,55.7&amp;extra={url_suffix}"
+    address = "ул. &lt;Дом&gt; &amp; &quot;2&quot; &#x27;А&#x27;" + "x" * address_padding
+    assert f'Площадка &amp; зал\n<a href="{url}">{address}</a></blockquote>' in text
 
 
 @pytest.mark.parametrize("target", ["main", "test"])

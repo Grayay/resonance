@@ -436,6 +436,55 @@ async def test_payment_reminders_stop_after_state_change(
     worker.bot.send_message.assert_not_awaited()
 
 
+@pytest.mark.parametrize("claim_before_receipt", [False, True], ids=["pending", "claimed"])
+async def test_confirmed_receipt_stops_payment_reminders_next_local_day(
+    claim_before_receipt,
+    service,
+    make_event,
+    session_factory,
+    settings,
+    state,
+    monkeypatch,
+):
+    now = datetime.now(settings.tz).replace(hour=23, minute=59, second=0, microsecond=0)
+
+    class FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz) if tz else now.replace(tzinfo=None)
+
+    monkeypatch.setattr("resonance_bot.scheduler.datetime", FixedDatetime)
+    monkeypatch.setattr("resonance_bot.services.payments.datetime", FixedDatetime)
+    await service.register(await make_event(), 1, now=now.astimezone(UTC) - timedelta(days=2))
+    assert (await registrations(session_factory))[0].payment_status == PaymentStatus.PENDING
+
+    worker = scheduler(session_factory, service, settings)
+    await worker._schedule_payment_reminders()
+    async with session_factory() as session:
+        job = (await session.scalars(select(Reminder))).one()
+        assert job.kind == ReminderKind.PAYMENT
+        assert job.status == JobStatus.PENDING
+    if claim_before_receipt:
+        assert await worker._claim_job() == job.id
+
+    msg = message()
+    await user.receipt_photo(msg, state, session_factory)
+    msg.answer.assert_awaited_once_with(RECEIPT_CONFIRMATION)
+    assert (await registrations(session_factory))[0].payment_status == PaymentStatus.RECEIVED
+    if claim_before_receipt:
+        await worker._deliver_job(job.id)
+
+    now += timedelta(minutes=2)
+    await worker._recover_stale_jobs()
+    await worker._schedule_payment_reminders()
+    await worker._process_due_reminders()
+    worker.bot.send_message.assert_not_awaited()
+    async with session_factory() as session:
+        stored_job = (await session.scalars(select(Reminder))).one()
+        assert stored_job.id == job.id
+        assert stored_job.status == JobStatus.SKIPPED
+
+
 async def test_payment_reminders_resume_next_local_day(
     service,
     make_event,
